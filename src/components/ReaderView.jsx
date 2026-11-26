@@ -1,6 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useLms } from '../context/LmsContext';
-import { SuperShelfService } from '../services/supershelfService';
 import {
   BookOpen,
   ArrowLeft,
@@ -16,12 +15,8 @@ import {
   Clock,
   Edit3,
   FileText,
-  Copy,
   Download,
-  ExternalLink,
   RotateCcw,
-  Sparkles,
-  Server,
 } from 'lucide-react';
 
 export default function ReaderView() {
@@ -29,40 +24,110 @@ export default function ReaderView() {
     activeReaderDoc,
     activeReaderCourse,
     activeToken,
-    activeTokenDetails,
     setActiveView,
     readingProgress,
     updateProgress,
     currentUser,
-    config,
     documents,
   } = useLms();
 
   const doc = activeReaderDoc || documents[0];
-  const progress = readingProgress[doc?.id] || { currentPage: 1, totalPages: doc?.numPages || 14, secondsSpent: 0, notes: '' };
+  const progress = readingProgress[doc?.id] || {
+    currentPage: 1,
+    totalPages: doc?.numPages || 14,
+    secondsSpent: 0,
+    notes: '',
+  };
 
-  const [currentPage, setCurrentPage] = useState(progress.currentPage || 1);
-  const [zoomLevel, setZoomLevel] = useState(100);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [activeTab, setActiveTab] = useState('notes'); // notes | telemetry | drm
-  const [notesText, setNotesText] = useState(progress.notes || '');
-  const [isDrmCaptureLocked, setIsDrmCaptureLocked] = useState(false);
-  const [viewerMode, setViewerMode] = useState('pdf'); // 'pdf' (direct PDF) | 'supershelf' (cloud embed)
-  const [activeDwellSeconds, setActiveDwellSeconds] = useState(0);
-  const [embedLoadError, setEmbedLoadError] = useState(false);
+  // ── Permission flags from doc.settings ────────────────────────────────────
+  const allowDownload        = doc?.settings?.allowDownload         ?? true;
+  const allowPrint           = doc?.settings?.allowPrint            ?? true;
+  const preventTextSelection = doc?.settings?.preventTextSelection  ?? false;
+  const restrictScreenCapture= doc?.settings?.restrictScreenCapture ?? false;
+  const watermarkEnabled     = doc?.settings?.watermark?.enabled    ?? false;
+  const watermarkText        = doc?.settings?.watermark?.text       || currentUser?.name || 'User';
+
+  // ── Component State ────────────────────────────────────────────────────────
+  const [currentPage, setCurrentPage]       = useState(progress.currentPage || 1);
+  const [zoomLevel, setZoomLevel]           = useState(100);
+  const [isFullscreen, setIsFullscreen]     = useState(false);
+  const [activeTab, setActiveTab]           = useState('notes');
+  const [notesText, setNotesText]           = useState(progress.notes || '');
+  const [isDrmBlurred, setIsDrmBlurred]     = useState(false);
+  const [activeDwellSeconds, setActiveDwell]= useState(0);
+
   const readerContainerRef = useRef(null);
-
   const totalPages = doc?.numPages || 14;
 
-  // Real PDF file path in public/documents/
-  const localPdfUrl = `/documents/${doc.filename || `${doc.id}.pdf`}`;
-  // SuperShelf cloud/backend embed URL
-  const supershelfEmbedUrl = `${config.baseUrl}/embed/${doc.id}?token=${encodeURIComponent(activeToken || '')}`;
+  // Real PDF file path served from public/documents/
+  const localPdfUrl = `/documents/${doc?.filename || `${doc?.id}.pdf`}`;
 
-  // Dwell time timer
+  // For allowPrint:false — inject a print-block style
+  useEffect(() => {
+    if (!allowPrint) {
+      const style = document.createElement('style');
+      style.id = '__lms_no_print';
+      style.textContent = '@media print { body { display:none !important; } }';
+      document.head.appendChild(style);
+      return () => document.head.removeChild(style);
+    }
+  }, [allowPrint]);
+
+  // ── DRM: Screen-Capture / Screenshot / Print prevention ───────────────────
+  const triggerDrmBlur = useCallback(() => {
+    if (restrictScreenCapture) {
+      setIsDrmBlurred(true);
+      // Overwrite clipboard so screenshot-to-clipboard produces nothing useful
+      try { navigator.clipboard.writeText(''); } catch (_) {}
+    }
+  }, [restrictScreenCapture]);
+
+  useEffect(() => {
+    if (!restrictScreenCapture) return;
+
+    const handleKeyDown = (e) => {
+      // PrintScreen
+      if (e.key === 'PrintScreen' || e.keyCode === 44) {
+        e.preventDefault();
+        triggerDrmBlur();
+      }
+      // Win+Shift+S / Ctrl+Shift+S (Snipping Tool shortcut)
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === 's' || e.key === 'S')) {
+        e.preventDefault();
+        triggerDrmBlur();
+      }
+      // Ctrl+P (Print)
+      if ((e.metaKey || e.ctrlKey) && (e.key === 'p' || e.key === 'P')) {
+        e.preventDefault();
+        triggerDrmBlur();
+      }
+    };
+
+    // Blur when user switches away from tab (opens Snipping Tool, Alt+Tab, etc.)
+    const handleVisibilityChange = () => {
+      if (document.hidden) triggerDrmBlur();
+    };
+
+    // Blur when window loses focus (e.g. Snipping Tool focus steal)
+    const handleWindowBlur = () => {
+      triggerDrmBlur();
+    };
+
+    window.addEventListener('keydown', handleKeyDown, { capture: true });
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('blur', handleWindowBlur);
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, { capture: true });
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
+  }, [restrictScreenCapture, triggerDrmBlur]);
+
+  // ── Dwell time ────────────────────────────────────────────────────────────
   useEffect(() => {
     const timer = setInterval(() => {
-      setActiveDwellSeconds((prev) => prev + 1);
+      setActiveDwell((prev) => prev + 1);
       updateProgress(doc.id, {
         secondsSpent: (progress.secondsSpent || 0) + 1,
         currentPage,
@@ -71,42 +136,20 @@ export default function ReaderView() {
     return () => clearInterval(timer);
   }, [doc.id, currentPage]);
 
-  // Anti-Capture / Screenshot detection listeners (Zero-Trust DRM Simulation)
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      // Intercept PrintScreen
-      if (e.key === 'PrintScreen' || e.keyCode === 44) {
-        setIsDrmCaptureLocked(true);
-      }
-      // Intercept Win + Shift + S
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === 's' || e.key === 'S')) {
-        setIsDrmCaptureLocked(true);
-      }
-      // Intercept Ctrl+P (Print)
-      if ((e.metaKey || e.ctrlKey) && (e.key === 'p' || e.key === 'P')) {
-        e.preventDefault();
-        setIsDrmCaptureLocked(true);
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
-
-  // Sync notes
+  // ── Notes sync ────────────────────────────────────────────────────────────
   const handleNotesChange = (text) => {
     setNotesText(text);
     updateProgress(doc.id, { notes: text });
   };
 
-  // Change page
+  // ── Page navigation ───────────────────────────────────────────────────────
   const handlePageChange = (newPage) => {
     const valid = Math.max(1, Math.min(newPage, totalPages));
     setCurrentPage(valid);
     updateProgress(doc.id, { currentPage: valid });
   };
 
-  // Toggle fullscreen
+  // ── Fullscreen ────────────────────────────────────────────────────────────
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
       readerContainerRef.current?.requestFullscreen?.();
@@ -117,22 +160,29 @@ export default function ReaderView() {
     }
   };
 
-  const watermarkText = `${currentUser.name} • ${currentUser.email} • ${currentUser.id} • ${new Date().toLocaleDateString()}`;
+  // ── Build iframe src with optional toolbar suppression ────────────────────
+  // Chrome/Edge: #toolbar=0 hides the native PDF toolbar (download/print buttons)
+  const pdfParams = !allowDownload || !allowPrint
+    ? `#toolbar=0&navpanes=0`
+    : `#page=${currentPage}&zoom=${zoomLevel}`;
+  const pdfSrc = `${localPdfUrl}${pdfParams}`;
 
   return (
     <div
       ref={readerContainerRef}
-      className={`flex flex-col h-[calc(100vh-6rem)] max-w-7xl mx-auto rounded-3xl overflow-hidden border border-slate-800 bg-slate-950 shadow-2xl ${isFullscreen ? 'fixed inset-0 z-50 rounded-none h-screen' : ''
-        }`}
+      className={`flex flex-col h-[calc(100vh-6rem)] max-w-7xl mx-auto rounded-3xl overflow-hidden border border-slate-800 bg-slate-950 shadow-2xl ${
+        isFullscreen ? 'fixed inset-0 z-50 rounded-none h-screen' : ''
+      }`}
+      style={preventTextSelection ? { userSelect: 'none', WebkitUserSelect: 'none' } : {}}
     >
-      {/* Top Reader Controls Header */}
+      {/* ── Top Header ────────────────────────────────────────────────────── */}
       <div className="h-14 border-b border-slate-800 bg-slate-900/95 px-4 flex items-center justify-between gap-3 shrink-0">
-        {/* Left: Back button & Title */}
+        {/* Back + Title */}
         <div className="flex items-center gap-3 overflow-hidden">
           <button
             onClick={() => setActiveView('library')}
             className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
-            title="Return to SuperShelf Library"
+            title="Return to Library"
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
@@ -140,88 +190,54 @@ export default function ReaderView() {
           <div className="overflow-hidden">
             <div className="flex items-center gap-2">
               <span className="font-bold text-xs text-white truncate max-w-xs sm:max-w-md">
-                {doc.title}
+                {doc?.title}
               </span>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20 shrink-0 flex items-center gap-1">
-                <Lock className="h-2.5 w-2.5" />
-                DRM Protected
-              </span>
+              {!doc?.isPublic && (
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20 shrink-0 flex items-center gap-1">
+                  <Lock className="h-2.5 w-2.5" />
+                  DRM Protected
+                </span>
+              )}
             </div>
-            <div className="text-[10px] text-slate-400 flex items-center gap-2">
-              <span>Course: {activeReaderCourse ? activeReaderCourse.code : 'LMS Resource'}</span>
-              <span>•</span>
-              <span className="font-mono text-emerald-400">
-                {activeToken ? 'Signed HMAC Active' : 'Verified'}
-              </span>
+            <div className="text-[10px] text-slate-400">
+              Course: {activeReaderCourse ? activeReaderCourse.code : 'LMS Resource'}
+              {activeToken && (
+                <span className="ml-2 font-mono text-emerald-400">Token Active</span>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Center: Viewer Mode Switcher & Page Controls */}
-        <div className="flex items-center gap-2">
-          {/* Mode Switcher */}
-          <div className="hidden md:flex items-center bg-slate-950 p-0.5 rounded-xl border border-slate-800 text-[11px]">
-            <button
-              onClick={() => {
-                setViewerMode('pdf');
-                setEmbedLoadError(false);
-              }}
-              className={`px-2.5 py-1 rounded-lg font-medium transition ${viewerMode === 'pdf'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-200'
-                }`}
-            >
-              Document PDF
-            </button>
-            <button
-              onClick={() => setViewerMode('supershelf')}
-              className={`px-2.5 py-1 rounded-lg font-medium transition flex items-center gap-1 ${viewerMode === 'supershelf'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-200'
-                }`}
-              title="View using live SuperShelf server canvas viewer"
-            >
-              <Server className="h-3 w-3" />
-              <span>SuperShelf Embed</span>
-            </button>
-          </div>
-
-          {/* Page Navigator */}
-          <div className="flex items-center gap-1 sm:gap-1.5 bg-slate-800/80 p-0.5 rounded-xl border border-slate-700/60">
-            <button
-              onClick={() => handlePageChange(currentPage - 1)}
-              disabled={currentPage <= 1}
-              className="p-1 rounded-lg hover:bg-slate-700 text-slate-300 disabled:opacity-40 transition"
-              title="Previous Page"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-            </button>
-
-            <div className="flex items-center gap-1 font-mono text-xs text-slate-300 px-1">
-              <span className="font-bold text-white">{currentPage}</span>
-              <span className="text-slate-500">/</span>
-              <span>{totalPages}</span>
-            </div>
-
-            <button
-              onClick={() => handlePageChange(currentPage + 1)}
-              disabled={currentPage >= totalPages}
-              className="p-1 rounded-lg hover:bg-slate-700 text-slate-300 disabled:opacity-40 transition"
-              title="Next Page"
-            >
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
+        {/* Page Controls */}
+        <div className="flex items-center gap-1.5 bg-slate-800/80 p-0.5 rounded-xl border border-slate-700/60">
+          <button
+            onClick={() => handlePageChange(currentPage - 1)}
+            disabled={currentPage <= 1}
+            className="p-1 rounded-lg hover:bg-slate-700 text-slate-300 disabled:opacity-40 transition"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
+          <span className="font-mono text-xs text-slate-300 px-1">
+            <span className="font-bold text-white">{currentPage}</span>
+            <span className="text-slate-500"> / </span>
+            {totalPages}
+          </span>
+          <button
+            onClick={() => handlePageChange(currentPage + 1)}
+            disabled={currentPage >= totalPages}
+            className="p-1 rounded-lg hover:bg-slate-700 text-slate-300 disabled:opacity-40 transition"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
         </div>
 
-        {/* Right: Actions, Zoom & Fullscreen */}
+        {/* Right actions */}
         <div className="flex items-center gap-1.5 sm:gap-2">
-          {/* Zoom Controls */}
+          {/* Zoom */}
           <div className="hidden lg:flex items-center gap-1 bg-slate-800/80 p-0.5 rounded-xl border border-slate-700/60">
             <button
               onClick={() => setZoomLevel((z) => Math.max(75, z - 15))}
               className="p-1 text-slate-400 hover:text-white"
-              title="Zoom out"
             >
               <ZoomOut className="h-3.5 w-3.5" />
             </button>
@@ -231,24 +247,24 @@ export default function ReaderView() {
             <button
               onClick={() => setZoomLevel((z) => Math.min(175, z + 15))}
               className="p-1 text-slate-400 hover:text-white"
-              title="Zoom in"
             >
               <ZoomIn className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          {/* Open PDF in New Window */}
-          <a
-            href={localPdfUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
-            title="Open PDF in new tab"
-          >
-            <ExternalLink className="h-4 w-4" />
-          </a>
+          {/* Download — only shown if permitted */}
+          {allowDownload && (
+            <a
+              href={localPdfUrl}
+              download
+              className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
+              title="Download PDF"
+            >
+              <Download className="h-4 w-4" />
+            </a>
+          )}
 
-          {/* Fullscreen toggle */}
+          {/* Fullscreen */}
           <button
             onClick={toggleFullscreen}
             className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
@@ -259,231 +275,196 @@ export default function ReaderView() {
         </div>
       </div>
 
-      {/* Main Reader View Body (Viewer + Sidebar) */}
+      {/* ── Body (Viewer + Notes Sidebar) ─────────────────────────────────── */}
       <div className="flex-1 flex overflow-hidden relative">
-        {/* Anti-Capture DRM Blur Alert Overlay */}
-        {isDrmCaptureLocked && (
-          <div className="absolute inset-0 z-40 bg-black/85 backdrop-blur-xl flex flex-col items-center justify-center p-6 text-center space-y-4 animate-in fade-in">
+
+        {/* DRM Blur Overlay — triggered by screenshot attempt */}
+        {isDrmBlurred && (
+          <div className="absolute inset-0 z-40 bg-black/90 backdrop-blur-2xl flex flex-col items-center justify-center p-6 text-center space-y-4">
             <div className="p-4 rounded-3xl bg-rose-500/20 border border-rose-500/40 text-rose-400">
               <ShieldAlert className="h-12 w-12" />
             </div>
             <div className="space-y-1 max-w-md">
-              <h3 className="text-xl font-bold text-white">SuperShelf DRM Defense Triggered</h3>
+              <h3 className="text-xl font-bold text-white">Screen Capture Blocked</h3>
               <p className="text-xs text-slate-300">
-                Screen capture or print shortcut intercepted. Document canvas was instantly blurred in 0ms to protect proprietary course materials.
+                This document is protected. Screen capture and print have been blocked to protect course materials.
               </p>
             </div>
             <button
-              onClick={() => setIsDrmCaptureLocked(false)}
-              className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs transition shadow-lg shadow-indigo-600/30 flex items-center gap-2"
+              onClick={() => setIsDrmBlurred(false)}
+              className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs transition shadow-lg flex items-center gap-2"
             >
               <RotateCcw className="h-4 w-4" />
-              <span>Resume Reading Document</span>
+              Resume Reading
             </button>
           </div>
         )}
 
-        {/* Central Document Viewer Area */}
+        {/* ── PDF Viewer ────────────────────────────────────────────────── */}
         <div className="flex-1 overflow-hidden bg-slate-950 p-2 sm:p-4 flex flex-col items-center justify-center relative">
-          {/* Forensic Watermark Banner at Top */}
-          <div className="w-full max-w-5xl mb-2 px-3 py-1.5 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
-            <div className="flex items-center gap-2 truncate">
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-              <span className="truncate">Forensic Reader Watermark: <strong className="text-slate-200">{watermarkText}</strong></span>
-            </div>
-            <span className="font-mono text-[10px] text-indigo-400 shrink-0">
-              {viewerMode === 'pdf' ? 'Direct PDF Stream' : 'SuperShelf Cloud Embed'}
-            </span>
-          </div>
 
-          {/* Document Display Frame */}
+          {/* Watermark banner — shown when doc has watermark setting */}
+          {(watermarkEnabled || !doc?.isPublic) && (
+            <div className="w-full max-w-5xl mb-2 px-3 py-1.5 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center gap-2 text-[11px] text-slate-400">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+              <span className="truncate">
+                Watermark: <strong className="text-slate-200">{watermarkText} • {currentUser?.name} • {currentUser?.email}</strong>
+              </span>
+            </div>
+          )}
+
+          {/* PDF Frame */}
           <div
-            className={`w-full max-w-5xl flex-1 bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl relative overflow-hidden transition-all duration-200 ${isDrmCaptureLocked ? 'filter blur-2xl pointer-events-none' : ''
-              }`}
+            className={`w-full max-w-5xl flex-1 bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl relative overflow-hidden transition-all duration-150 ${
+              isDrmBlurred ? 'blur-2xl pointer-events-none select-none' : ''
+            }`}
+            style={
+              restrictScreenCapture
+                ? { isolation: 'isolate', transform: 'translateZ(0)' }
+                : {}
+            }
           >
-            {viewerMode === 'supershelf' ? (
-              <div className="w-full h-full relative">
-                {embedLoadError ? (
-                  <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center space-y-4">
-                    <Server className="h-12 w-12 text-amber-400" />
-                    <div className="space-y-1 max-w-md">
-                      <h4 className="text-base font-bold text-white">SuperShelf Server Not Detected</h4>
-                      <p className="text-xs text-slate-400">
-                        Could not reach <code className="text-indigo-400 font-mono">{config.baseUrl}</code>. You can switch to the direct PDF viewer mode below to read this document immediately.
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => setViewerMode('pdf')}
-                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition"
-                    >
-                      Switch to Direct PDF Mode
-                    </button>
-                  </div>
-                ) : (
-                  <iframe
-                    src={supershelfEmbedUrl}
-                    title={doc.title}
-                    onError={() => setEmbedLoadError(true)}
-                    className="w-full h-full border-0 rounded-2xl"
-                    allow="fullscreen; clipboard-read; clipboard-write"
-                  />
-                )}
-              </div>
-            ) : (
-              /* Direct Interactive PDF Viewer */
-              <object
-                data={`${localPdfUrl}#page=${currentPage}&zoom=${zoomLevel}`}
-                type="application/pdf"
-                className="w-full h-full rounded-2xl"
-              >
-                <iframe
-                  src={`${localPdfUrl}#page=${currentPage}&zoom=${zoomLevel}`}
-                  title={doc.title}
-                  className="w-full h-full border-0 rounded-2xl"
-                >
-                  <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center space-y-3">
-                    <FileText className="h-12 w-12 text-slate-500" />
-                    <div className="space-y-1">
-                      <h4 className="text-base font-bold text-white">Document PDF Ready</h4>
-                      <p className="text-xs text-slate-400">
-                        Your browser did not render the embedded object. Click below to view the PDF directly:
-                      </p>
-                    </div>
-                    <a
-                      href={localPdfUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition inline-flex items-center gap-1.5"
-                    >
-                      <ExternalLink className="h-4 w-4" />
-                      <span>Open {doc.title}</span>
-                    </a>
-                  </div>
-                </iframe>
-              </object>
+            {/* Transparent overlay to block right-click save / drag on the PDF when download is disabled */}
+            {!allowDownload && (
+              <div
+                className="absolute inset-0 z-10 bg-transparent"
+                onContextMenu={(e) => e.preventDefault()}
+                style={{ cursor: 'default' }}
+              />
             )}
+
+            <iframe
+              src={pdfSrc}
+              title={doc?.title}
+              className="w-full h-full border-0 rounded-2xl"
+              style={{ display: 'block' }}
+              sandbox="allow-scripts allow-same-origin"
+            >
+              {/* Fallback if iframe blocked */}
+              <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center space-y-3">
+                <FileText className="h-12 w-12 text-slate-500" />
+                <h4 className="text-base font-bold text-white">PDF Viewer</h4>
+                <p className="text-xs text-slate-400">
+                  Your browser blocked the inline viewer. Contact your administrator.
+                </p>
+              </div>
+            </iframe>
           </div>
         </div>
 
-        {/* Right Collapsible Inspector / Notes Sidebar */}
-        <div className="w-80 border-l border-slate-800 bg-slate-900/95 flex flex-col justify-between shrink-0 hidden lg:flex">
-          {/* Sidebar Tabs */}
+        {/* ── Right Notes / Info Sidebar ───────────────────────────────── */}
+        <div className="w-72 border-l border-slate-800 bg-slate-900/95 flex flex-col justify-between shrink-0 hidden lg:flex">
+          {/* Tabs */}
           <div>
             <div className="flex border-b border-slate-800 p-1 bg-slate-950/50">
               {[
-                { id: 'notes', label: 'Study Notes', icon: Edit3 },
-                { id: 'telemetry', label: 'Engagement', icon: Clock },
-                { id: 'drm', label: 'Protection & DRM', icon: ShieldCheck },
+                { id: 'notes',    label: 'My Notes',   icon: Edit3 },
+                { id: 'progress', label: 'Progress',   icon: Clock },
+                { id: 'security', label: 'Security',   icon: ShieldCheck },
               ].map((tab) => {
                 const Icon = tab.icon;
                 return (
                   <button
                     key={tab.id}
                     onClick={() => setActiveTab(tab.id)}
-                    className={`flex-1 py-2 px-1 text-[11px] font-semibold rounded-lg flex items-center justify-center gap-1.5 transition ${activeTab === tab.id
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'text-slate-400 hover:text-slate-200'
-                      }`}
+                    className={`flex-1 py-2 px-1 text-[11px] font-semibold rounded-lg flex items-center justify-center gap-1 transition ${
+                      activeTab === tab.id
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
                   >
                     <Icon className="h-3 w-3" />
-                    <span>{tab.label}</span>
+                    {tab.label}
                   </button>
                 );
               })}
             </div>
 
-            {/* Tab Contents */}
             <div className="p-4 space-y-4">
-              {/* Tab 1: Notes */}
+              {/* Notes Tab */}
               {activeTab === 'notes' && (
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-white">Student Study Notes</span>
-                    <span className="text-[10px] text-emerald-400">Auto-saved to LMS</span>
-                  </div>
+                  <span className="text-xs font-bold text-white">Study Notes</span>
                   <textarea
                     value={notesText}
                     onChange={(e) => handleNotesChange(e.target.value)}
-                    placeholder="Take notes while reading this document. Your notes persist across sessions..."
+                    placeholder="Take notes while reading. Auto-saved."
                     className="w-full h-72 p-3 rounded-xl bg-slate-950 border border-slate-800 focus:border-indigo-500 outline-none text-xs text-slate-200 resize-none font-sans leading-relaxed placeholder:text-slate-600"
+                    style={preventTextSelection ? { userSelect: 'text', WebkitUserSelect: 'text' } : {}}
                   />
                   <p className="text-[10px] text-slate-500">
-                    Notes are private to your student account ({currentUser.email}).
+                    Private to {currentUser?.email}
                   </p>
                 </div>
               )}
 
-              {/* Tab 2: Reading Telemetry */}
-              {activeTab === 'telemetry' && (
-                <div className="space-y-4 text-xs">
-                  <div>
-                    <h4 className="text-xs font-bold text-white mb-1">Session Reading Telemetry</h4>
-                    <p className="text-[11px] text-slate-400">
-                      Telemetry recorded for course completion metrics
-                    </p>
-                  </div>
-
+              {/* Progress Tab */}
+              {activeTab === 'progress' && (
+                <div className="space-y-3 text-xs">
+                  <h4 className="text-xs font-bold text-white">Reading Progress</h4>
                   <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
                     <div className="flex justify-between">
-                      <span className="text-slate-400">Active Reading Dwell:</span>
+                      <span className="text-slate-400">Session Time:</span>
                       <span className="font-mono text-emerald-400 font-bold">{activeDwellSeconds}s</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-400">Total Reading Time:</span>
-                      <span className="font-mono text-white font-bold">{Math.round((progress.secondsSpent || 0) / 60)} mins</span>
+                      <span className="text-slate-400">Total Reading:</span>
+                      <span className="font-mono text-white font-bold">
+                        {Math.round((progress.secondsSpent || 0) / 60)} mins
+                      </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-400">Total Document Pages:</span>
+                      <span className="text-slate-400">Page:</span>
                       <span className="font-mono text-indigo-400 font-bold">
-                        {totalPages} Pages
+                        {currentPage} / {totalPages}
                       </span>
                     </div>
                   </div>
-
-                  <div className="p-3 rounded-xl bg-indigo-950/20 border border-indigo-500/20 space-y-1 text-[11px]">
-                    <div className="font-bold text-indigo-300">Forensic Reader Stamp</div>
-                    <div className="font-mono text-[10px] text-slate-400 break-all">
-                      {watermarkText}
+                  {/* Progress bar */}
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[10px] text-slate-500">
+                      <span>Completion</span>
+                      <span>{Math.round((currentPage / totalPages) * 100)}%</span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-slate-800">
+                      <div
+                        className="h-1.5 rounded-full bg-indigo-500 transition-all"
+                        style={{ width: `${(currentPage / totalPages) * 100}%` }}
+                      />
                     </div>
                   </div>
                 </div>
               )}
 
-              {/* Tab 3: Protection & DRM */}
-              {activeTab === 'drm' && (
+              {/* Security Tab */}
+              {activeTab === 'security' && (
                 <div className="space-y-3 text-xs">
-                  <div>
-                    <h4 className="text-xs font-bold text-white mb-1">Zero-Trust Document Protection</h4>
-                    <p className="text-[11px] text-slate-400">
-                      Security rules enforced on this course material
-                    </p>
-                  </div>
-
+                  <h4 className="text-xs font-bold text-white">Document Security</h4>
                   <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-400">Anti-Screenshot Defense:</span>
-                      <span className="text-emerald-400 font-bold">Active (0ms Blur)</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-400">Forensic Watermarking:</span>
-                      <span className="text-emerald-400 font-bold">Dynamic Stamp</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-400">Direct Download:</span>
-                      <span className={doc.settings?.allowDownload ? 'text-emerald-400' : 'text-rose-400'}>
-                        {doc.settings?.allowDownload ? 'Permitted' : 'Blocked (DRM)'}
-                      </span>
-                    </div>
+                    {[
+                      { label: 'Download',       allowed: allowDownload },
+                      { label: 'Print',          allowed: allowPrint },
+                      { label: 'Text Selection', allowed: !preventTextSelection },
+                      { label: 'Screen Capture', allowed: !restrictScreenCapture },
+                    ].map(({ label, allowed }) => (
+                      <div key={label} className="flex items-center justify-between">
+                        <span className="text-slate-400">{label}:</span>
+                        <span className={allowed ? 'text-emerald-400 font-semibold' : 'text-rose-400 font-semibold'}>
+                          {allowed ? 'Allowed' : 'Blocked'}
+                        </span>
+                      </div>
+                    ))}
                   </div>
-
-                  <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1 text-[11px] font-mono">
+                  <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-[10px] font-mono space-y-1">
                     <div className="flex justify-between">
-                      <span className="text-slate-500">Document ID:</span>
-                      <span className="text-slate-300">{doc.id}</span>
+                      <span className="text-slate-500">Doc ID:</span>
+                      <span className="text-slate-300 truncate max-w-[130px]">{doc?.id}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-500">File:</span>
-                      <span className="text-slate-300 truncate max-w-[140px]">{doc.filename || doc.id}</span>
+                      <span className="text-slate-500">Watermark:</span>
+                      <span className={watermarkEnabled ? 'text-emerald-400' : 'text-slate-500'}>
+                        {watermarkEnabled ? 'On' : 'Off'}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -491,9 +472,9 @@ export default function ReaderView() {
             </div>
           </div>
 
-          {/* Bottom Security Status */}
+          {/* Footer */}
           <div className="p-3 border-t border-slate-800 text-[10px] text-slate-500 text-center font-mono">
-            Zero-Trust PDF Engine Active
+            EduNexus LMS • SuperShelf DRM
           </div>
         </div>
       </div>

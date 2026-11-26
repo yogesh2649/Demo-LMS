@@ -6,7 +6,6 @@ import DashboardView from './components/DashboardView';
 import CoursesView from './components/CoursesView';
 import LibraryView from './components/LibraryView';
 import ReaderView from './components/ReaderView';
-import AnalyticsView from './components/AnalyticsView';
 
 function LmsApp() {
   const { activeView } = useLms();
@@ -20,10 +19,11 @@ function LmsApp() {
 
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
           {activeView === 'dashboard' && <DashboardView />}
-          {activeView === 'courses' && <CoursesView />}
-          {activeView === 'library' && <LibraryView />}
-          {activeView === 'reader' && <ReaderView />}
-          {activeView === 'analytics' && <AnalyticsView />}
+          {activeView === 'courses'   && <CoursesView />}
+          {activeView === 'library'   && <LibraryView />}
+          {activeView === 'reader'    && <ReaderView />}
+          {/* Unknown views fall back to dashboard */}
+          {!['dashboard','courses','library','reader'].includes(activeView) && <DashboardView />}
         </main>
       </div>
     </div>

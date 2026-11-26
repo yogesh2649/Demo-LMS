@@ -1,38 +1,26 @@
 import React from 'react';
 import { useLms } from '../context/LmsContext';
 import {
-  BookOpen,
   ShieldCheck,
   Clock,
   Sparkles,
   ArrowRight,
-  Key,
   Library,
   GraduationCap,
   FileText,
   Lock,
-  Unlock,
-  Eye,
   CheckCircle2,
   TrendingUp,
-  AlertCircle,
-  ExternalLink,
 } from 'lucide-react';
 
 export default function DashboardView() {
   const {
     currentUser,
-    userRole,
     courses,
     documents,
     readingProgress,
     openInReader,
     setActiveView,
-    config,
-    isLiveConnection,
-    connectionStatus,
-    refreshDocuments,
-    loadingDocs,
   } = useLms();
 
   // Find recently read documents
@@ -89,41 +77,6 @@ export default function DashboardView() {
         </div>
       </div>
 
-      {/* SuperShelf Integration Diagnostics Strip */}
-      <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className={`p-2.5 rounded-xl ${isLiveConnection ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20'}`}>
-            <ShieldCheck className="h-5 w-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-white">SuperShelf Integration Status</span>
-              <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full ${isLiveConnection ? 'bg-emerald-500/20 text-emerald-300' : 'bg-indigo-500/20 text-indigo-300'}`}>
-                {isLiveConnection ? 'Live Connected' : 'Auto-Sync Mode'}
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-400">
-              Zero-Trust PDF Cloud Delivery • <span className="text-emerald-400 font-medium">{documents.length} Course Documents Available</span>
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-3 text-xs">
-          <button
-            onClick={() => refreshDocuments()}
-            disabled={loadingDocs}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition"
-          >
-            {loadingDocs ? 'Fetching...' : 'Re-sync Documents'}
-          </button>
-          <button
-            onClick={() => setActiveView('library')}
-            className="text-indigo-400 hover:text-indigo-300 font-semibold flex items-center gap-1"
-          >
-            Open Library <ArrowRight className="h-3 w-3" />
-          </button>
-        </div>
-      </div>
 
       {/* Stat Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
