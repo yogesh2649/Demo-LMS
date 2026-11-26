@@ -17,6 +17,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
  */
 export default function SecurePdfCanvas({
   url,
+  httpHeaders,
+  errorMessage,
   page,
   zoom,
   watermarkLines,
@@ -31,11 +33,13 @@ export default function SecurePdfCanvas({
   const [status, setStatus] = useState('loading'); // loading | ready | error
   const [width, setWidth] = useState(0);
 
-  // Load the document
+  // Load the document (url null → still waiting for a viewing token, or blocked)
+  const headerKey = JSON.stringify(httpHeaders || {});
   useEffect(() => {
     let cancelled = false;
-    setStatus('loading');
-    const task = pdfjsLib.getDocument({ url });
+    setStatus(errorMessage ? 'error' : 'loading');
+    if (!url) return undefined;
+    const task = pdfjsLib.getDocument({ url, httpHeaders, withCredentials: false });
     task.promise
       .then((pdf) => {
         if (cancelled) return;
@@ -51,7 +55,7 @@ export default function SecurePdfCanvas({
       pdfRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url]);
+  }, [url, headerKey, errorMessage]);
 
   // Track available width so the page fits the viewer
   useEffect(() => {
@@ -125,7 +129,7 @@ export default function SecurePdfCanvas({
       {status === 'error' && (
         <div className="self-center flex flex-col items-center text-center space-y-2">
           <FileText className="h-10 w-10 text-slate-500" />
-          <p className="text-xs text-slate-400">This document could not be loaded.</p>
+          <p className="text-xs text-slate-400">{errorMessage || 'This document could not be loaded.'}</p>
         </div>
       )}
       <canvas

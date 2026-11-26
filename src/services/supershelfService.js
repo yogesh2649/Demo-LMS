@@ -33,8 +33,8 @@ export function describeApiError({ status, message, source = 'documents', apiKey
   if (status === 401) {
     return {
       title: 'SuperShelf rejected the API key (401)',
-      hint: `The key in .env (VITE_SUPERSHELF_API_KEY, starts ${apiKey.slice(0, 16)}…) does not match any key in SuperShelf. ` +
-        'Create a new key in the SuperShelf dashboard, copy the full value as soon as it is shown, paste it into .env and reload.',
+      hint: `The key in .env (VITE_SUPERSHELF_API_KEY, starts ${apiKey.slice(0, 16)}…) does not match any key on the SuperShelf server at ${baseUrl || 'http://localhost:4000'}. ` +
+        "Keys only work on the server they were created on: create the key in that server's dashboard, or set VITE_SUPERSHELF_BASE_URL in .env to the server you made the key on, then reload.",
     };
   }
   if (status === 403) {

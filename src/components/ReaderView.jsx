@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useLms } from '../context/LmsContext';
 import SecurePdfCanvas from './SecurePdfCanvas';
+import { SuperShelfService } from '../services/supershelfService';
 import {
   BookOpen,
   ArrowLeft,
@@ -26,6 +27,10 @@ export default function ReaderView() {
     activeReaderCourse,
     activeToken,
     activeTokenDetails,
+    isMintingToken,
+    openInReader,
+    isLiveConnection,
+    config,
     setActiveView,
     readingProgress,
     updateProgress,
@@ -69,6 +74,46 @@ export default function ReaderView() {
 
   // Real PDF file path served from public/documents/
   const localPdfUrl = `/documents/${doc?.filename || `${doc?.id}.pdf`}`;
+
+  // ── Where the PDF bytes come from ─────────────────────────────────────────
+  // Live SuperShelf documents are streamed from GET /documents/:id/view with
+  // the viewing token in a header (never in the URL). Demo documents use the
+  // copies bundled in public/documents/.
+  const tokenForThisDoc =
+    activeTokenDetails &&
+    (!activeTokenDetails.documentId || activeTokenDetails.documentId === doc?.id)
+      ? activeTokenDetails
+      : null;
+  const hasRealToken = Boolean(activeToken && tokenForThisDoc && !tokenForThisDoc.isSimulated);
+
+  // Opened via the sidebar (no token minted for this doc yet) → mint one.
+  useEffect(() => {
+    if (isLiveConnection && doc && !tokenForThisDoc && !isMintingToken) {
+      openInReader(doc, activeReaderCourse);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLiveConnection, doc?.id, Boolean(tokenForThisDoc), isMintingToken]);
+
+  let pdfSource = { url: localPdfUrl, httpHeaders: undefined, error: null };
+  let downloadUrl = localPdfUrl;
+  if (isLiveConnection) {
+    if (hasRealToken) {
+      pdfSource = {
+        url: SuperShelfService.resolveUrl(`/api/v1/documents/${encodeURIComponent(doc.id)}/view`, config.baseUrl, config.useProxy),
+        httpHeaders: { 'X-Viewer-Token': activeToken },
+        error: null,
+      };
+      downloadUrl = SuperShelfService.resolveUrl(
+        `/api/v1/documents/${encodeURIComponent(doc.id)}/download?token=${encodeURIComponent(activeToken)}`,
+        config.baseUrl,
+        config.useProxy
+      );
+    } else if (tokenForThisDoc?.isSimulated) {
+      pdfSource = { url: null, error: 'SuperShelf did not issue a viewing token for this document.' };
+    } else {
+      pdfSource = { url: null, error: null }; // token on its way
+    }
+  }
 
   // For allowPrint:false — inject a print-block style
   useEffect(() => {
@@ -320,7 +365,7 @@ export default function ReaderView() {
           {/* Download — only shown if permitted */}
           {allowDownload && (
             <a
-              href={localPdfUrl}
+              href={downloadUrl}
               download
               className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
               title="Download PDF"
@@ -389,7 +434,9 @@ export default function ReaderView() {
             }
           >
             <SecurePdfCanvas
-              url={localPdfUrl}
+              url={pdfSource.url}
+              httpHeaders={pdfSource.httpHeaders}
+              errorMessage={pdfSource.error}
               page={currentPage}
               zoom={zoomLevel}
               burnWatermark={burnWatermark}
