@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "rewrites": [
+    { "source": "/supershelf-proxy/:path*", "destination": "/api/supershelf-proxy?__path=:path*" }
+  ],
+  "functions": {
+    "api/supershelf-proxy.js": { "maxDuration": 60 }
+  }
+}

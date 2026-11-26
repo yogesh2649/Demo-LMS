@@ -152,7 +152,7 @@ export function LmsProvider({ children }) {
           source: 'documents',
           status: res.status,
           detail: res.error,
-          ...describeApiError({ status: res.status, message: res.error, source: 'documents', apiKey: customConfig.apiKey, baseUrl: customConfig.baseUrl }),
+          ...describeApiError({ status: res.status, message: res.error, source: 'documents', apiKey: customConfig.apiKey, baseUrl: customConfig.baseUrl, viaProxy: customConfig.useProxy }),
         });
       } else {
         setApiError((prev) => (prev?.source === 'documents' ? null : prev));
@@ -170,7 +170,7 @@ export function LmsProvider({ children }) {
         source: 'documents',
         status: err.status || 0,
         detail: err.message,
-        ...describeApiError({ status: err.status || 0, message: err.message, source: 'documents', apiKey: customConfig.apiKey, baseUrl: customConfig.baseUrl }),
+        ...describeApiError({ status: err.status || 0, message: err.message, source: 'documents', apiKey: customConfig.apiKey, baseUrl: customConfig.baseUrl, viaProxy: customConfig.useProxy }),
       });
       setConnectionStatus({
         status: 'error',
@@ -246,7 +246,7 @@ export function LmsProvider({ children }) {
           source: 'token',
           status: tokenResult.status,
           detail: tokenResult.error,
-          ...describeApiError({ status: tokenResult.status, message: tokenResult.error, source: 'token', apiKey: config.apiKey, baseUrl: config.baseUrl }),
+          ...describeApiError({ status: tokenResult.status, message: tokenResult.error, source: 'token', apiKey: config.apiKey, baseUrl: config.baseUrl, viaProxy: config.useProxy }),
         });
       } else {
         setApiError((prev) => (prev?.source === 'token' ? null : prev));

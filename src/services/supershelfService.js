@@ -22,19 +22,24 @@ function notifyLog(logEntry) {
  * Turns a failed SuperShelf call into something a person can act on.
  * source: 'documents' (GET /documents) or 'token' (POST /tokens/generate)
  */
-export function describeApiError({ status, message, source = 'documents', apiKey, baseUrl }) {
+export function describeApiError({ status, message, source = 'documents', apiKey, baseUrl, viaProxy = true }) {
   const what = source === 'token' ? 'create a viewing token' : 'load documents';
-  if (!apiKey) {
+  const keySetting = viaProxy
+    ? "SUPERSHELF_API_KEY (in .env locally, or in the Vercel project's Environment Variables)"
+    : `VITE_SUPERSHELF_API_KEY in .env${apiKey ? ` (starts ${apiKey.slice(0, 16)}…)` : ''}`;
+  const server = baseUrl || 'http://localhost:4000';
+  if ((viaProxy && status === 503 && /SUPERSHELF_API_KEY/.test(message || '')) || (!viaProxy && !apiKey)) {
     return {
       title: 'No SuperShelf API key is set',
-      hint: 'Add VITE_SUPERSHELF_API_KEY to the .env file, then reload the page.',
+      hint: `Set ${keySetting}, then restart or redeploy the LMS.`,
     };
   }
   if (status === 401) {
     return {
       title: 'SuperShelf rejected the API key (401)',
-      hint: `The key in .env (VITE_SUPERSHELF_API_KEY, starts ${apiKey.slice(0, 16)}…) does not match any key on the SuperShelf server at ${baseUrl || 'http://localhost:4000'}. ` +
-        "Keys only work on the server they were created on: create the key in that server's dashboard, or set VITE_SUPERSHELF_BASE_URL in .env to the server you made the key on, then reload.",
+      hint: `The SuperShelf server at ${server} does not recognise the key in ${keySetting}. ` +
+        "Keys only work on the server they were created on: create the key in that server's dashboard, " +
+        'or point SUPERSHELF_BASE_URL / VITE_SUPERSHELF_BASE_URL at the server you made it on.',
     };
   }
   if (status === 403) {
@@ -50,7 +55,7 @@ export function describeApiError({ status, message, source = 'documents', apiKey
       hint: 'This document is not in your SuperShelf organization, so no viewing token could be created.',
     };
   }
-  if (!status) {
+  if (!status || (viaProxy && status === 502)) {
     return {
       title: "Can't reach the SuperShelf server",
       hint: `Could not ${what}. Check that SuperShelf is running at ${baseUrl || 'http://localhost:4000'}.`,
@@ -62,6 +67,15 @@ export function describeApiError({ status, message, source = 'documents', apiKey
   };
 }
 
+/** The API key header — only for direct calls. Through the proxy the server adds it. */
+function apiKeyHeader(apiKey, useProxy) {
+  return !useProxy && apiKey ? { 'x-api-key': apiKey } : {};
+}
+function apiKeyLog(apiKey, useProxy) {
+  if (useProxy) return 'added by LMS proxy';
+  return apiKey ? `${apiKey.slice(0, 12)}...` : 'None';
+}
+
 /**
  * SuperShelf API Client for LMS
  */
@@ -71,7 +85,9 @@ export const SuperShelfService = {
    */
   resolveUrl(path, baseUrl = 'http://localhost:4000', useProxy = true) {
     const cleanPath = path.startsWith('/') ? path : `/${path}`;
-    if (useProxy && typeof window !== 'undefined' && window.location.hostname === 'localhost') {
+    // The LMS's own server (Vite dev/preview, or the Vercel function) serves
+    // /supershelf-proxy and adds the API key there.
+    if (useProxy) {
       return `/supershelf-proxy${cleanPath}`;
     }
     const cleanBase = baseUrl.replace(/\/+$/, '');
@@ -95,7 +111,7 @@ export const SuperShelfService = {
       endpoint,
       url: targetUrl,
       headers: {
-        'x-api-key': apiKey ? `${apiKey.slice(0, 12)}...` : 'None',
+        'x-api-key': apiKeyLog(apiKey, useProxy),
         'Accept': 'application/json',
       },
     };
@@ -104,7 +120,7 @@ export const SuperShelfService = {
       const response = await fetch(targetUrl, {
         method: 'GET',
         headers: {
-          'x-api-key': apiKey,
+          ...apiKeyHeader(apiKey, useProxy),
           'Accept': 'application/json',
         },
       });
@@ -184,13 +200,13 @@ export const SuperShelfService = {
       endpoint,
       url: targetUrl,
       headers: {
-        'x-api-key': apiKey ? `${apiKey.slice(0, 12)}...` : 'None',
+        'x-api-key': apiKeyLog(apiKey, useProxy),
       },
     };
 
     try {
       const res = await fetch(targetUrl, {
-        headers: { 'x-api-key': apiKey, 'Accept': 'application/json' },
+        headers: { ...apiKeyHeader(apiKey, useProxy), 'Accept': 'application/json' },
       });
       const duration = Math.round(performance.now() - startTime);
       logEntry.durationMs = duration;
@@ -247,7 +263,7 @@ export const SuperShelfService = {
       endpoint,
       url: targetUrl,
       headers: {
-        'x-api-key': apiKey ? `${apiKey.slice(0, 12)}...` : 'None',
+        'x-api-key': apiKeyLog(apiKey, useProxy),
         'Content-Type': 'application/json',
       },
       body: requestBody,
@@ -257,7 +273,7 @@ export const SuperShelfService = {
       const response = await fetch(targetUrl, {
         method: 'POST',
         headers: {
-          'x-api-key': apiKey,
+          ...apiKeyHeader(apiKey, useProxy),
           'Content-Type': 'application/json',
           'Accept': 'application/json',
         },

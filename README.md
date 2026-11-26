@@ -9,7 +9,7 @@
 1. **SuperShelf Cloud API Integration**:
    - Fetches organization documents via `GET /api/v1/documents` authenticated with `X-API-Key: ss_live_...`.
    - Generates cryptographically signed HMAC-SHA256 viewing tokens on demand via `POST /api/v1/tokens/generate`.
-   - Pre-configured with built-in development API keys and Vite reverse proxy (`/supershelf-proxy`) to eliminate browser CORS restrictions.
+   - API calls go through the LMS proxy (`/supershelf-proxy`), which adds the SuperShelf API key on the server so it never reaches the browser.
    - Built-in fallback cache with authentic curriculum documents (e.g. *Grade 7 Computational Thinking & AI*, *SuperShelf Enterprise Security Architecture*, and *Distributed Systems*).
 
 2. **Zero-Trust Canvas PDF Reader**:
@@ -57,12 +57,23 @@ npm run preview
 
 ## 🔐 SuperShelf API Configuration
 
-| Parameter | Default Value | Notes |
+Copy `.env.example` to `.env` and fill it in:
+
+| Variable | Bundled into browser JS? | Notes |
 | :--- | :--- | :--- |
-| **SuperShelf API Key** | `ss_live_64656661756c745f73757065725f7368` | Scopes: `documents:read`, `tokens:create` |
-| **Server Base URL** | `http://localhost:4000` | Or custom deployment URL (Render / Vercel) |
-| **Vite Dev Proxy** | Enabled (`/supershelf-proxy`) | Eliminates browser CORS during development |
-| **Token TTL** | 86,400 seconds (24 Hours) | Configurable per exam or assignment |
+| `SUPERSHELF_API_KEY` | **No** (server only) | Key from the SuperShelf server below, with the `Read documents` and `Create viewing tokens` permissions |
+| `VITE_SUPERSHELF_BASE_URL` | Yes | The SuperShelf server the key was created on, e.g. `https://super-shelf-pdf-viewer.vercel.app` |
+| `VITE_SUPERSHELF_USE_PROXY` | Yes | Keep `true` so API calls go through the LMS proxy |
+
+The browser never sees the API key. It calls `/supershelf-proxy/*` on the LMS's own server, which adds the key and forwards
+only the calls the LMS needs (list/read documents, view/download a document, create a viewing token):
+
+- **`npm run dev` / `npm run preview`:** the Vite server is the proxy (`vite.config.js`).
+- **Production on Vercel:** the function in `api/supershelf-proxy.js` is the proxy (`vercel.json` routes `/supershelf-proxy/*` to it).
+  In the Vercel project, set `SUPERSHELF_API_KEY` and `VITE_SUPERSHELF_BASE_URL` under **Settings → Environment Variables**, then redeploy.
+
+The LMS has no sign-in of its own, so anyone who can open the deployed site can use these proxied calls. The key itself stays secret
+and can be revoked in SuperShelf at any time.
 
 ---
 

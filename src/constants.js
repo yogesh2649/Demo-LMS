@@ -1,8 +1,10 @@
 // Default mock and initial data for LMS and SuperShelf
 
 export const DEFAULT_SUPERSHELF_CONFIG = {
-  // Read from .env via Vite (import.meta.env), with fallback to default demo key
-  apiKey: import.meta.env.VITE_SUPERSHELF_API_KEY || 'ss_live_64656661756c745f73757065725f7368',
+  // Only used for direct (non-proxy) calls. Normally leave VITE_SUPERSHELF_API_KEY
+  // unset: the LMS proxy adds SUPERSHELF_API_KEY on the server, so no key is
+  // bundled into the browser JavaScript.
+  apiKey: import.meta.env.VITE_SUPERSHELF_API_KEY || '',
   baseUrl: import.meta.env.VITE_SUPERSHELF_BASE_URL || 'http://localhost:4000',
   useProxy: import.meta.env.VITE_SUPERSHELF_USE_PROXY !== 'false',
   fallbackToMock: true,
