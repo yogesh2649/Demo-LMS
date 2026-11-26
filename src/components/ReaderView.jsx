@@ -72,13 +72,10 @@ export default function ReaderView() {
   const pdfContainerRef = useRef(null);
   const totalPages = pdfNumPages || doc?.numPages || 14;
 
-  // Real PDF file path served from public/documents/
-  const localPdfUrl = `/documents/${doc?.filename || `${doc?.id}.pdf`}`;
-
   // ── Where the PDF bytes come from ─────────────────────────────────────────
   // Live SuperShelf documents are streamed from GET /documents/:id/view with
-  // the viewing token in a header (never in the URL). Demo documents use the
-  // copies bundled in public/documents/.
+  // the viewing token in a header (never in the URL). Demo documents (shown
+  // when SuperShelf is not connected) have no PDF behind them.
   const tokenForThisDoc =
     activeTokenDetails &&
     (!activeTokenDetails.documentId || activeTokenDetails.documentId === doc?.id)
@@ -94,8 +91,12 @@ export default function ReaderView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLiveConnection, doc?.id, Boolean(tokenForThisDoc), isMintingToken]);
 
-  let pdfSource = { url: localPdfUrl, httpHeaders: undefined, error: null };
-  let downloadUrl = localPdfUrl;
+  let pdfSource = {
+    url: null,
+    httpHeaders: undefined,
+    error: 'This is a demo document with no PDF. Connect SuperShelf to read real documents.',
+  };
+  let downloadUrl = null;
   if (isLiveConnection) {
     if (hasRealToken) {
       pdfSource = {
@@ -363,7 +364,7 @@ export default function ReaderView() {
           </div>
 
           {/* Download — only shown if permitted */}
-          {allowDownload && (
+          {allowDownload && downloadUrl && (
             <a
               href={downloadUrl}
               download
