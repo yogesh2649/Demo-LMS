@@ -19,6 +19,50 @@ function notifyLog(logEntry) {
 }
 
 /**
+ * Turns a failed SuperShelf call into something a person can act on.
+ * source: 'documents' (GET /documents) or 'token' (POST /tokens/generate)
+ */
+export function describeApiError({ status, message, source = 'documents', apiKey, baseUrl }) {
+  const what = source === 'token' ? 'create a viewing token' : 'load documents';
+  if (!apiKey) {
+    return {
+      title: 'No SuperShelf API key is set',
+      hint: 'Add VITE_SUPERSHELF_API_KEY to the .env file, then reload the page.',
+    };
+  }
+  if (status === 401) {
+    return {
+      title: 'SuperShelf rejected the API key (401)',
+      hint: `The key in .env (VITE_SUPERSHELF_API_KEY, starts ${apiKey.slice(0, 16)}…) does not match any key in SuperShelf. ` +
+        'Create a new key in the SuperShelf dashboard, copy the full value as soon as it is shown, paste it into .env and reload.',
+    };
+  }
+  if (status === 403) {
+    const perm = source === 'token' ? 'Create viewing tokens' : 'Read documents';
+    return {
+      title: `The API key is missing a permission (403)`,
+      hint: `Could not ${what}. In the SuperShelf dashboard, open the key's Permissions and turn on "${perm}".`,
+    };
+  }
+  if (status === 404 && source === 'token') {
+    return {
+      title: 'Document not found in SuperShelf (404)',
+      hint: 'This document is not in your SuperShelf organization, so no viewing token could be created.',
+    };
+  }
+  if (!status) {
+    return {
+      title: "Can't reach the SuperShelf server",
+      hint: `Could not ${what}. Check that SuperShelf is running at ${baseUrl || 'http://localhost:4000'}.`,
+    };
+  }
+  return {
+    title: `SuperShelf returned HTTP ${status}`,
+    hint: `Could not ${what}.`,
+  };
+}
+
+/**
  * SuperShelf API Client for LMS
  */
 export const SuperShelfService = {
@@ -86,6 +130,8 @@ export const SuperShelfService = {
             success: true,
             isMock: true,
             warning: errorMsg,
+            error: errorMsg,
+            status: response.status,
             documents: MOCK_SUPERSHELF_DOCUMENTS,
             durationMs: duration,
           };
@@ -112,6 +158,8 @@ export const SuperShelfService = {
           success: true,
           isMock: true,
           warning: `Live server unreachable (${err.message}). Displaying LMS SuperShelf cached library.`,
+          error: err.message,
+          status: err.status || 0,
           documents: MOCK_SUPERSHELF_DOCUMENTS,
           durationMs: duration,
         };
@@ -224,7 +272,9 @@ export const SuperShelfService = {
       notifyLog(logEntry);
 
       if (!response.ok) {
-        throw new Error(data?.error || `SuperShelf returned ${response.status}: ${response.statusText}`);
+        const tokenErr = new Error(data?.error || `SuperShelf returned ${response.status}: ${response.statusText}`);
+        tokenErr.status = response.status;
+        throw tokenErr;
       }
 
       return {
@@ -266,6 +316,8 @@ export const SuperShelfService = {
         durationMs: duration,
         isSimulated: true,
         warning: `Generated local test token: ${err.message}`,
+        error: err.message,
+        status: err.status || 0,
       };
     }
   },

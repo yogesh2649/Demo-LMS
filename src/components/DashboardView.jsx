@@ -21,6 +21,7 @@ export default function DashboardView() {
     readingProgress,
     openInReader,
     setActiveView,
+    isLiveConnection,
   } = useLms();
 
   // Find recently read documents
@@ -86,7 +87,11 @@ export default function DashboardView() {
             <FileText className="h-4 w-4 text-indigo-400" />
           </div>
           <div className="text-2xl font-extrabold text-white">{documents.length}</div>
-          <div className="text-[11px] text-emerald-400 font-medium">Fetched from API Key</div>
+          {isLiveConnection ? (
+            <div className="text-[11px] text-emerald-400 font-medium">Fetched from API Key</div>
+          ) : (
+            <div className="text-[11px] text-amber-400 font-medium">Demo documents — API not connected</div>
+          )}
         </div>
 
         <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-1">

@@ -6,6 +6,7 @@ import DashboardView from './components/DashboardView';
 import CoursesView from './components/CoursesView';
 import LibraryView from './components/LibraryView';
 import ReaderView from './components/ReaderView';
+import ApiErrorBanner from './components/ApiErrorBanner';
 
 function LmsApp() {
   const { activeView } = useLms();
@@ -18,6 +19,7 @@ function LmsApp() {
         <Sidebar />
 
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
+          <ApiErrorBanner />
           {activeView === 'dashboard' && <DashboardView />}
           {activeView === 'courses'   && <CoursesView />}
           {activeView === 'library'   && <LibraryView />}

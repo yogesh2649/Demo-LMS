@@ -25,6 +25,7 @@ export default function ReaderView() {
     activeReaderDoc,
     activeReaderCourse,
     activeToken,
+    activeTokenDetails,
     setActiveView,
     readingProgress,
     updateProgress,
@@ -263,9 +264,11 @@ export default function ReaderView() {
             </div>
             <div className="text-[10px] text-slate-400">
               Course: {activeReaderCourse ? activeReaderCourse.code : 'LMS Resource'}
-              {activeToken && (
+              {activeToken && (activeTokenDetails?.isSimulated ? (
+                <span className="ml-2 font-mono text-amber-400">Simulated token (SuperShelf unavailable)</span>
+              ) : (
                 <span className="ml-2 font-mono text-emerald-400">Token Active</span>
-              )}
+              ))}
             </div>
           </div>
         </div>

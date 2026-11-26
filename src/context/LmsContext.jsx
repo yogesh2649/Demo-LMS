@@ -6,7 +6,7 @@ import {
   INITIAL_COURSES,
   MOCK_SUPERSHELF_DOCUMENTS,
 } from '../constants';
-import { SuperShelfService, onApiLog } from '../services/supershelfService';
+import { SuperShelfService, onApiLog, describeApiError } from '../services/supershelfService';
 
 const LmsContext = createContext(null);
 
@@ -53,6 +53,8 @@ export function LmsProvider({ children }) {
   const [documents, setDocuments] = useState(MOCK_SUPERSHELF_DOCUMENTS);
   const [loadingDocs, setLoadingDocs] = useState(false);
   const [docsError, setDocsError] = useState(null);
+  // Live-API failure the user should see: { source, title, hint, detail, status }
+  const [apiError, setApiError] = useState(null);
   const [isLiveConnection, setIsLiveConnection] = useState(false);
 
   // 5. Connection Status
@@ -145,6 +147,16 @@ export function LmsProvider({ children }) {
 
       setDocuments(res.documents);
       setIsLiveConnection(!res.isMock);
+      if (res.isMock && res.error) {
+        setApiError({
+          source: 'documents',
+          status: res.status,
+          detail: res.error,
+          ...describeApiError({ status: res.status, message: res.error, source: 'documents', apiKey: customConfig.apiKey, baseUrl: customConfig.baseUrl }),
+        });
+      } else {
+        setApiError((prev) => (prev?.source === 'documents' ? null : prev));
+      }
       setConnectionStatus({
         status: res.isMock ? 'mock' : 'online',
         connected: true,
@@ -154,6 +166,12 @@ export function LmsProvider({ children }) {
       return res;
     } catch (err) {
       setDocsError(err.message);
+      setApiError({
+        source: 'documents',
+        status: err.status || 0,
+        detail: err.message,
+        ...describeApiError({ status: err.status || 0, message: err.message, source: 'documents', apiKey: customConfig.apiKey, baseUrl: customConfig.baseUrl }),
+      });
       setConnectionStatus({
         status: 'error',
         connected: false,
@@ -223,6 +241,16 @@ export function LmsProvider({ children }) {
 
       setActiveToken(tokenResult.token);
       setActiveTokenDetails(tokenResult);
+      if (tokenResult.isSimulated) {
+        setApiError((prev) => prev?.source === 'documents' ? prev : {
+          source: 'token',
+          status: tokenResult.status,
+          detail: tokenResult.error,
+          ...describeApiError({ status: tokenResult.status, message: tokenResult.error, source: 'token', apiKey: config.apiKey, baseUrl: config.baseUrl }),
+        });
+      } else {
+        setApiError((prev) => (prev?.source === 'token' ? null : prev));
+      }
     } catch (err) {
       console.error('Failed to generate viewing token', err);
     } finally {
@@ -285,6 +313,8 @@ export function LmsProvider({ children }) {
     documents,
     loadingDocs,
     docsError,
+    apiError,
+    dismissApiError: () => setApiError(null),
     isLiveConnection,
     connectionStatus,
     refreshDocuments,
