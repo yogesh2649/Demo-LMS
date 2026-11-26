@@ -160,12 +160,11 @@ export default function ReaderView() {
     }
   };
 
-  // ── Build iframe src with optional toolbar suppression ────────────────────
-  // Chrome/Edge: #toolbar=0 hides the native PDF toolbar (download/print buttons)
-  const pdfParams = !allowDownload || !allowPrint
-    ? `#toolbar=0&navpanes=0`
-    : `#page=${currentPage}&zoom=${zoomLevel}`;
-  const pdfSrc = `${localPdfUrl}${pdfParams}`;
+  // ── Build PDF src with optional toolbar suppression ───────────────────────
+  // Chrome/Edge: #toolbar=0 hides native PDF toolbar (download/print buttons)
+  // Always include page + zoom; append toolbar=0 when permissions block it
+  const toolbarParam = (!allowDownload || !allowPrint) ? '&toolbar=0&navpanes=0' : '';
+  const pdfSrc = `${localPdfUrl}#page=${currentPage}&zoom=${zoomLevel}${toolbarParam}`;
 
   return (
     <div
@@ -324,7 +323,7 @@ export default function ReaderView() {
                 : {}
             }
           >
-            {/* Transparent overlay to block right-click save / drag on the PDF when download is disabled */}
+            {/* Transparent overlay to block right-click/drag when download is disabled */}
             {!allowDownload && (
               <div
                 className="absolute inset-0 z-10 bg-transparent"
@@ -333,22 +332,41 @@ export default function ReaderView() {
               />
             )}
 
-            <iframe
-              src={pdfSrc}
-              title={doc?.title}
-              className="w-full h-full border-0 rounded-2xl"
-              style={{ display: 'block' }}
-              sandbox="allow-scripts allow-same-origin"
+            {/* <object> is the most reliable way to embed a PDF inline in Chrome/Edge/Firefox.
+                The #toolbar=0 fragment hides the native download/print buttons.
+                Falls back to <iframe>, then to a plain link. */}
+            <object
+              data={pdfSrc}
+              type="application/pdf"
+              className="w-full h-full rounded-2xl"
             >
-              {/* Fallback if iframe blocked */}
-              <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center space-y-3">
-                <FileText className="h-12 w-12 text-slate-500" />
-                <h4 className="text-base font-bold text-white">PDF Viewer</h4>
-                <p className="text-xs text-slate-400">
-                  Your browser blocked the inline viewer. Contact your administrator.
-                </p>
-              </div>
-            </iframe>
+              {/* iframe fallback (Firefox, some Edge versions) */}
+              <iframe
+                src={pdfSrc}
+                title={doc?.title}
+                className="w-full h-full border-0 rounded-2xl"
+                style={{ display: 'block' }}
+              >
+                {/* Last-resort link fallback */}
+                <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center space-y-3">
+                  <FileText className="h-12 w-12 text-slate-500" />
+                  <h4 className="text-base font-bold text-white">PDF Viewer Unavailable</h4>
+                  <p className="text-xs text-slate-400">
+                    Your browser cannot display inline PDFs.
+                  </p>
+                  {allowDownload && (
+                    <a
+                      href={localPdfUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition"
+                    >
+                      Open PDF
+                    </a>
+                  )}
+                </div>
+              </iframe>
+            </object>
           </div>
         </div>
 
