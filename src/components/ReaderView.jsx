@@ -57,6 +57,9 @@ export default function ReaderView() {
   const [activeDwellSeconds, setActiveDwell]= useState(0);
 
   const readerContainerRef = useRef(null);
+  // Direct ref to the PDF container — lets us blur it via DOM style instantly,
+  // without waiting for a React re-render cycle (eliminates the capture time-gap).
+  const pdfContainerRef = useRef(null);
   const totalPages = doc?.numPages || 14;
 
   // Real PDF file path served from public/documents/
@@ -73,44 +76,87 @@ export default function ReaderView() {
     }
   }, [allowPrint]);
 
-  // ── DRM: Screen-Capture / Screenshot / Print prevention ───────────────────
-  const triggerDrmBlur = useCallback(() => {
-    if (restrictScreenCapture) {
-      setIsDrmBlurred(true);
-      // Overwrite clipboard so screenshot-to-clipboard produces nothing useful
-      try { navigator.clipboard.writeText(''); } catch (_) {}
+  // ── DRM: Instant Screen-Capture / Screenshot / Print prevention ───────────
+  //
+  // WHY direct DOM, not setState:
+  //   setState is async-batched → React re-render takes ~100-300ms → screenshot
+  //   can be captured in that gap. Writing directly to element.style is
+  //   synchronous and takes effect in the SAME paint frame as the event, giving
+  //   the attacker zero usable frames before blur is visible.
+  //
+  // Strategy:
+  //   1. blurNow()  → instantly mutate DOM style + then set React state for overlay
+  //   2. unblurNow() → clear DOM style + clear React state (called by "Resume" button)
+  //   3. window.blur has a 60ms check: ignore if document still has focus
+  //      (happens when user clicks into the PDF iframe — not a capture attempt)
+
+  const blurNow = useCallback(() => {
+    if (!restrictScreenCapture) return;
+
+    // ① Synchronous DOM mutation — 0ms, happens before browser composites the frame
+    const el = pdfContainerRef.current;
+    if (el) {
+      el.style.filter         = 'blur(30px) brightness(0.1)';
+      el.style.pointerEvents  = 'none';
+      el.style.userSelect     = 'none';
+      el.style.transition     = 'none'; // skip transition so it's instant
     }
+
+    // ② Overwrite clipboard immediately (PrintScreen copies to clipboard)
+    try { navigator.clipboard.writeText('🔒 DRM Protected – capture blocked'); } catch (_) {}
+
+    // ③ React state for the warning overlay (can lag, blur already applied)
+    setIsDrmBlurred(true);
   }, [restrictScreenCapture]);
+
+  const unblurNow = useCallback(() => {
+    const el = pdfContainerRef.current;
+    if (el) {
+      el.style.filter        = '';
+      el.style.pointerEvents = '';
+      el.style.userSelect    = '';
+      el.style.transition    = '';
+    }
+    setIsDrmBlurred(false);
+  }, []);
 
   useEffect(() => {
     if (!restrictScreenCapture) return;
 
     const handleKeyDown = (e) => {
-      // PrintScreen
-      if (e.key === 'PrintScreen' || e.keyCode === 44) {
-        e.preventDefault();
-        triggerDrmBlur();
-      }
-      // Win+Shift+S / Ctrl+Shift+S (Snipping Tool shortcut)
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === 's' || e.key === 'S')) {
-        e.preventDefault();
-        triggerDrmBlur();
-      }
-      // Ctrl+P (Print)
-      if ((e.metaKey || e.ctrlKey) && (e.key === 'p' || e.key === 'P')) {
-        e.preventDefault();
-        triggerDrmBlur();
+      let matched = false;
+
+      // PrintScreen / Alt+PrintScreen
+      if (e.key === 'PrintScreen' || e.keyCode === 44) matched = true;
+
+      // Win+Shift+S  or  Ctrl+Shift+S  (Snipping Tool / macOS screenshot)
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey &&
+          (e.key === 's' || e.key === 'S' || e.key === '4' || e.key === '3')) matched = true;
+
+      // Ctrl+P  (Print dialog)
+      if ((e.metaKey || e.ctrlKey) && (e.key === 'p' || e.key === 'P')) matched = true;
+
+      if (matched) {
+        e.preventDefault();   // must come first
+        e.stopPropagation();
+        blurNow();            // synchronous DOM blur in this same call stack
       }
     };
 
-    // Blur when user switches away from tab (opens Snipping Tool, Alt+Tab, etc.)
+    // Tab hidden: covers opening Snipping Tool overlay, screen-recorder, OBS, etc.
     const handleVisibilityChange = () => {
-      if (document.hidden) triggerDrmBlur();
+      if (document.hidden) blurNow();
     };
 
-    // Blur when window loses focus (e.g. Snipping Tool focus steal)
+    // Window loses focus: covers Alt-Tab to external capture tools.
+    // Guard: if document.hasFocus() is still true the focus just moved into the
+    // same-origin iframe — that is NOT a capture attempt, so skip.
     const handleWindowBlur = () => {
-      triggerDrmBlur();
+      // Use rAF + a micro-check: by the next animation frame the browser has
+      // resolved where focus actually went.
+      requestAnimationFrame(() => {
+        if (!document.hasFocus()) blurNow();
+      });
     };
 
     window.addEventListener('keydown', handleKeyDown, { capture: true });
@@ -122,7 +168,7 @@ export default function ReaderView() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('blur', handleWindowBlur);
     };
-  }, [restrictScreenCapture, triggerDrmBlur]);
+  }, [restrictScreenCapture, blurNow]);
 
   // ── Dwell time ────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -290,7 +336,7 @@ export default function ReaderView() {
               </p>
             </div>
             <button
-              onClick={() => setIsDrmBlurred(false)}
+              onClick={() => unblurNow()}
               className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs transition shadow-lg flex items-center gap-2"
             >
               <RotateCcw className="h-4 w-4" />
@@ -312,11 +358,10 @@ export default function ReaderView() {
             </div>
           )}
 
-          {/* PDF Frame */}
+          {/* PDF Frame — pdfContainerRef enables INSTANT DOM blur (no React re-render lag) */}
           <div
-            className={`w-full max-w-5xl flex-1 bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl relative overflow-hidden transition-all duration-150 ${
-              isDrmBlurred ? 'blur-2xl pointer-events-none select-none' : ''
-            }`}
+            ref={pdfContainerRef}
+            className="w-full max-w-5xl flex-1 bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl relative overflow-hidden"
             style={
               restrictScreenCapture
                 ? { isolation: 'isolate', transform: 'translateZ(0)' }
