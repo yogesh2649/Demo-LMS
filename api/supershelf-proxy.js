@@ -56,7 +56,12 @@ export default async function handler(req, res) {
   }
 
   res.status(upstream.status);
+  // fetch() decompresses gzip/br bodies, so an upstream Content-Length would be
+  // the compressed size and the browser would get a truncated body. Only pass
+  // it through when the upstream body was not encoded.
+  const encoded = Boolean(upstream.headers.get('content-encoding'));
   for (const h of FORWARD_RESPONSE_HEADERS) {
+    if (h === 'content-length' && encoded) continue;
     const v = upstream.headers.get(h);
     if (v) res.setHeader(h, v);
   }
