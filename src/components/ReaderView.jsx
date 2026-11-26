@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useLms } from '../context/LmsContext';
+import SecurePdfCanvas from './SecurePdfCanvas';
 import {
   BookOpen,
   ArrowLeft,
@@ -43,7 +44,9 @@ export default function ReaderView() {
   const allowDownload        = doc?.settings?.allowDownload         ?? true;
   const allowPrint           = doc?.settings?.allowPrint            ?? true;
   const preventTextSelection = doc?.settings?.preventTextSelection  ?? false;
-  const restrictScreenCapture= doc?.settings?.restrictScreenCapture ?? false;
+  // Secure by default: documents from the live SuperShelf API often arrive
+  // without a `settings` block — capture protection must not silently turn off.
+  const restrictScreenCapture= doc?.settings?.restrictScreenCapture ?? true;
   const watermarkEnabled     = doc?.settings?.watermark?.enabled    ?? false;
   const watermarkText        = doc?.settings?.watermark?.text       || currentUser?.name || 'User';
 
@@ -55,12 +58,13 @@ export default function ReaderView() {
   const [notesText, setNotesText]           = useState(progress.notes || '');
   const [isDrmBlurred, setIsDrmBlurred]     = useState(false);
   const [activeDwellSeconds, setActiveDwell]= useState(0);
+  const [pdfNumPages, setPdfNumPages]       = useState(null);
 
   const readerContainerRef = useRef(null);
   // Direct ref to the PDF container — lets us blur it via DOM style instantly,
   // without waiting for a React re-render cycle (eliminates the capture time-gap).
   const pdfContainerRef = useRef(null);
-  const totalPages = doc?.numPages || 14;
+  const totalPages = pdfNumPages || doc?.numPages || 14;
 
   // Real PDF file path served from public/documents/
   const localPdfUrl = `/documents/${doc?.filename || `${doc?.id}.pdf`}`;
@@ -76,99 +80,118 @@ export default function ReaderView() {
     }
   }, [allowPrint]);
 
-  // ── DRM: Instant Screen-Capture / Screenshot / Print prevention ───────────
+  // ── DRM: Screen-capture deterrence ─────────────────────────────────────
   //
-  // WHY direct DOM, not setState:
-  //   setState is async-batched → React re-render takes ~100-300ms → screenshot
-  //   can be captured in that gap. Writing directly to element.style is
-  //   synchronous and takes effect in the SAME paint frame as the event, giving
-  //   the attacker zero usable frames before blur is visible.
+  // A web page cannot block OS screenshots outright. What it can do:
+  //   • Hide the page *before* the OS freezes the screen. Win+Shift+S, Win+PrtSc,
+  //     Win+G and Win+Alt+R all start with the Windows key, and the browser gets
+  //     that keydown first — so we hide on the Windows/⌘ key itself.
+  //   • Hide whenever the window loses focus or the pointer leaves the window
+  //     (launching Snipping Tool / OBS from the taskbar, delayed snips).
+  //   • Burn a per-user watermark into the rendered pixels so anything that
+  //     still gets captured is traceable.
   //
-  // Strategy:
-  //   1. blurNow()  → instantly mutate DOM style + then set React state for overlay
-  //   2. unblurNow() → clear DOM style + clear React state (called by "Resume" button)
-  //   3. window.blur has a 60ms check: ignore if document still has focus
-  //      (happens when user clicks into the PDF iframe — not a capture attempt)
+  // Two levels of hiding, applied by direct DOM mutation (same frame, no
+  // React render delay):
+  //   hard → capture shortcut / focus lost; stays until "Resume Reading"
+  //   soft → pointer outside the window; lifts when the pointer returns
+  const hardBlockRef = useRef(false);
+  const softHideRef  = useRef(false);
+
+  const applyHidden = useCallback(() => {
+    const el = pdfContainerRef.current;
+    if (!el) return;
+    const hidden = hardBlockRef.current || softHideRef.current;
+    el.style.transition    = 'none';
+    el.style.filter        = hidden ? 'blur(40px) brightness(0)' : '';
+    el.style.opacity       = hidden ? '0' : '';
+    el.style.pointerEvents = hidden ? 'none' : '';
+  }, []);
 
   const blurNow = useCallback(() => {
     if (!restrictScreenCapture) return;
-
-    // ① Synchronous DOM mutation — 0ms, happens before browser composites the frame
-    const el = pdfContainerRef.current;
-    if (el) {
-      el.style.filter         = 'blur(30px) brightness(0.1)';
-      el.style.pointerEvents  = 'none';
-      el.style.userSelect     = 'none';
-      el.style.transition     = 'none'; // skip transition so it's instant
-    }
-
-    // ② Overwrite clipboard immediately (PrintScreen copies to clipboard)
-    try { navigator.clipboard.writeText('🔒 DRM Protected – capture blocked'); } catch (_) {}
-
-    // ③ React state for the warning overlay (can lag, blur already applied)
+    hardBlockRef.current = true;
+    applyHidden();
     setIsDrmBlurred(true);
-  }, [restrictScreenCapture]);
+  }, [restrictScreenCapture, applyHidden]);
 
   const unblurNow = useCallback(() => {
-    const el = pdfContainerRef.current;
-    if (el) {
-      el.style.filter        = '';
-      el.style.pointerEvents = '';
-      el.style.userSelect    = '';
-      el.style.transition    = '';
-    }
+    hardBlockRef.current = false;
+    softHideRef.current = false;
+    applyHidden();
     setIsDrmBlurred(false);
-  }, []);
+  }, [applyHidden]);
 
   useEffect(() => {
     if (!restrictScreenCapture) return;
 
+    const scrubClipboard = () => {
+      try { navigator.clipboard?.writeText('DRM Protected – capture blocked').catch(() => {}); } catch (_) {}
+    };
+
     const handleKeyDown = (e) => {
-      let matched = false;
-
-      // PrintScreen / Alt+PrintScreen
-      if (e.key === 'PrintScreen' || e.keyCode === 44) matched = true;
-
-      // Win+Shift+S  or  Ctrl+Shift+S  (Snipping Tool / macOS screenshot)
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey &&
-          (e.key === 's' || e.key === 'S' || e.key === '4' || e.key === '3')) matched = true;
-
-      // Ctrl+P  (Print dialog)
-      if ((e.metaKey || e.ctrlKey) && (e.key === 'p' || e.key === 'P')) matched = true;
-
+      const k = e.key;
+      const mod = e.metaKey || e.ctrlKey;
+      const matched =
+        k === 'Meta' || k === 'OS' ||                       // Windows / ⌘ key — precedes every OS capture chord
+        k === 'PrintScreen' || e.keyCode === 44 ||
+        (mod && e.shiftKey && ['s', 'S', '3', '4', '5'].includes(k)) ||
+        (mod && ['p', 'P', 's', 'S'].includes(k));          // print / save page
       if (matched) {
-        e.preventDefault();   // must come first
-        e.stopPropagation();
-        blurNow();            // synchronous DOM blur in this same call stack
+        if (k !== 'Meta' && k !== 'OS') { e.preventDefault(); e.stopPropagation(); }
+        blurNow();
       }
     };
 
-    // Tab hidden: covers opening Snipping Tool overlay, screen-recorder, OBS, etc.
-    const handleVisibilityChange = () => {
-      if (document.hidden) blurNow();
+    // Windows only delivers PrintScreen on keyup — scrub what it put on the clipboard.
+    const handleKeyUp = (e) => {
+      if (e.key === 'PrintScreen' || e.keyCode === 44) {
+        blurNow();
+        scrubClipboard();
+        setTimeout(scrubClipboard, 300);
+      }
     };
 
-    // Window loses focus: covers Alt-Tab to external capture tools.
-    // Guard: if document.hasFocus() is still true the focus just moved into the
-    // same-origin iframe — that is NOT a capture attempt, so skip.
-    const handleWindowBlur = () => {
-      // Use rAF + a micro-check: by the next animation frame the browser has
-      // resolved where focus actually went.
-      requestAnimationFrame(() => {
-        if (!document.hasFocus()) blurNow();
-      });
-    };
+    const handleVisibilityChange = () => { if (document.hidden) blurNow(); };
+    const handleWindowBlur = () => blurNow();
+
+    const root = document.documentElement;
+    const handlePointerLeave = () => { softHideRef.current = true; applyHidden(); };
+    const handlePointerEnter = () => { softHideRef.current = false; applyHidden(); };
 
     window.addEventListener('keydown', handleKeyDown, { capture: true });
+    window.addEventListener('keyup', handleKeyUp, { capture: true });
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('blur', handleWindowBlur);
+    root.addEventListener('mouseleave', handlePointerLeave);
+    root.addEventListener('mouseenter', handlePointerEnter);
+
+    // Not focused at mount (e.g. opened in a background tab) → start hidden
+    if (!document.hasFocus()) blurNow();
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown, { capture: true });
+      window.removeEventListener('keyup', handleKeyUp, { capture: true });
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('blur', handleWindowBlur);
+      root.removeEventListener('mouseleave', handlePointerLeave);
+      root.removeEventListener('mouseenter', handlePointerEnter);
     };
+  }, [restrictScreenCapture, blurNow, applyHidden]);
+
+  // Block print entirely while capture restriction is on
+  useEffect(() => {
+    if (!restrictScreenCapture) return;
+    const onBeforePrint = () => blurNow();
+    window.addEventListener('beforeprint', onBeforePrint);
+    return () => window.removeEventListener('beforeprint', onBeforePrint);
   }, [restrictScreenCapture, blurNow]);
+
+  const burnWatermark = restrictScreenCapture || watermarkEnabled || !doc?.isPublic;
+  const watermarkLines = useMemo(
+    () => [watermarkText, currentUser?.name, currentUser?.email, new Date().toLocaleString()],
+    [watermarkText, currentUser?.name, currentUser?.email]
+  );
 
   // ── Dwell time ────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -205,12 +228,6 @@ export default function ReaderView() {
       setIsFullscreen(false);
     }
   };
-
-  // ── Build PDF src with optional toolbar suppression ───────────────────────
-  // Chrome/Edge: #toolbar=0 hides native PDF toolbar (download/print buttons)
-  // Always include page + zoom; append toolbar=0 when permissions block it
-  const toolbarParam = (!allowDownload || !allowPrint) ? '&toolbar=0&navpanes=0' : '';
-  const pdfSrc = `${localPdfUrl}#page=${currentPage}&zoom=${zoomLevel}${toolbarParam}`;
 
   return (
     <div
@@ -368,50 +385,17 @@ export default function ReaderView() {
                 : {}
             }
           >
-            {/* Transparent overlay to block right-click/drag when download is disabled */}
-            {!allowDownload && (
-              <div
-                className="absolute inset-0 z-10 bg-transparent"
-                onContextMenu={(e) => e.preventDefault()}
-                style={{ cursor: 'default' }}
-              />
-            )}
-
-            {/* <object> is the most reliable way to embed a PDF inline in Chrome/Edge/Firefox.
-                The #toolbar=0 fragment hides the native download/print buttons.
-                Falls back to <iframe>, then to a plain link. */}
-            <object
-              data={pdfSrc}
-              type="application/pdf"
-              className="w-full h-full rounded-2xl"
-            >
-              {/* iframe fallback (Firefox, some Edge versions) */}
-              <iframe
-                src={pdfSrc}
-                title={doc?.title}
-                className="w-full h-full border-0 rounded-2xl"
-                style={{ display: 'block' }}
-              >
-                {/* Last-resort link fallback */}
-                <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center space-y-3">
-                  <FileText className="h-12 w-12 text-slate-500" />
-                  <h4 className="text-base font-bold text-white">PDF Viewer Unavailable</h4>
-                  <p className="text-xs text-slate-400">
-                    Your browser cannot display inline PDFs.
-                  </p>
-                  {allowDownload && (
-                    <a
-                      href={localPdfUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition"
-                    >
-                      Open PDF
-                    </a>
-                  )}
-                </div>
-              </iframe>
-            </object>
+            <SecurePdfCanvas
+              url={localPdfUrl}
+              page={currentPage}
+              zoom={zoomLevel}
+              burnWatermark={burnWatermark}
+              watermarkLines={watermarkLines}
+              onNumPages={setPdfNumPages}
+              onContextMenu={(e) => {
+                if (!allowDownload || restrictScreenCapture) e.preventDefault();
+              }}
+            />
           </div>
         </div>
 
