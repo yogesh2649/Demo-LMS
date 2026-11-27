@@ -24,7 +24,6 @@ import {
 export default function ReaderView() {
   const {
     activeReaderDoc,
-    activeReaderCourse,
     activeToken,
     activeTokenDetails,
     isMintingToken,
@@ -86,7 +85,7 @@ export default function ReaderView() {
   // Opened via the sidebar (no token minted for this doc yet) → mint one.
   useEffect(() => {
     if (isLiveConnection && doc && !tokenForThisDoc && !isMintingToken) {
-      openInReader(doc, activeReaderCourse);
+      openInReader(doc);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLiveConnection, doc?.id, Boolean(tokenForThisDoc), isMintingToken]);
@@ -309,7 +308,7 @@ export default function ReaderView() {
               )}
             </div>
             <div className="text-[10px] text-slate-400">
-              Course: {activeReaderCourse ? activeReaderCourse.code : 'LMS Resource'}
+              {doc?.courseCode || 'LMS Resource'}
               {activeToken && (activeTokenDetails?.isSimulated ? (
                 <span className="ml-2 font-mono text-amber-400">Simulated token (SuperShelf unavailable)</span>
               ) : (

@@ -6,7 +6,6 @@ import {
   Sparkles,
   ArrowRight,
   Library,
-  GraduationCap,
   FileText,
   Lock,
   CheckCircle2,
@@ -16,7 +15,6 @@ import {
 export default function DashboardView() {
   const {
     currentUser,
-    courses,
     documents,
     readingProgress,
     openInReader,
@@ -54,7 +52,7 @@ export default function DashboardView() {
               Welcome back, <span className="text-indigo-400">{currentUser.name}</span>
             </h1>
             <p className="text-sm text-slate-300 leading-relaxed">
-              Access your enrolled curriculum and courseware. All textbooks and whitepapers are streamed securely via the <strong className="text-white">SuperShelf PDF Engine</strong> using tokenized canvas rendering.
+              Access your textbooks, whitepapers, and study materials. All documents are streamed securely via the <strong className="text-white">SuperShelf PDF Engine</strong> using tokenized canvas rendering.
             </p>
           </div>
 
@@ -67,20 +65,13 @@ export default function DashboardView() {
               <Library className="h-4 w-4" />
               <span>Explore SuperShelf PDFs</span>
             </button>
-            <button
-              onClick={() => setActiveView('courses')}
-              className="px-4 py-2.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 text-slate-200 border border-slate-700 font-semibold text-xs transition flex items-center gap-2"
-            >
-              <GraduationCap className="h-4 w-4 text-cyan-400" />
-              <span>Course Curriculum</span>
-            </button>
           </div>
         </div>
       </div>
 
 
       {/* Stat Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-1">
           <div className="flex items-center justify-between text-slate-400">
             <span className="text-xs font-medium">SuperShelf PDFs</span>
@@ -101,15 +92,6 @@ export default function DashboardView() {
           </div>
           <div className="text-2xl font-extrabold text-white">{drmProtectedCount}</div>
           <div className="text-[11px] text-slate-400 font-medium">Private HMAC token required</div>
-        </div>
-
-        <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-1">
-          <div className="flex items-center justify-between text-slate-400">
-            <span className="text-xs font-medium">Active LMS Courses</span>
-            <GraduationCap className="h-4 w-4 text-cyan-400" />
-          </div>
-          <div className="text-2xl font-extrabold text-white">{courses.filter((c) => c.enrolled).length}</div>
-          <div className="text-[11px] text-indigo-400 font-medium">Linked reading materials</div>
         </div>
 
         <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-1">
@@ -211,61 +193,6 @@ export default function DashboardView() {
           >
             Browse All Documents
           </button>
-        </div>
-      </div>
-
-      {/* Course Curriculum Highlights */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-base font-bold text-white">Enrolled Course Curriculum</h3>
-            <p className="text-xs text-slate-400">Courses linked with SuperShelf reading resources</p>
-          </div>
-          <button
-            onClick={() => setActiveView('courses')}
-            className="text-xs text-indigo-400 hover:text-indigo-300 font-semibold flex items-center gap-1"
-          >
-            View All Courses <ArrowRight className="h-3 w-3" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {courses.filter((c) => c.enrolled).map((course) => (
-            <div
-              key={course.id}
-              className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800 hover:border-indigo-500/40 transition group flex flex-col justify-between space-y-4"
-            >
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-                    {course.code}
-                  </span>
-                  <span className="text-xs font-bold text-slate-400">{course.progress}% Complete</span>
-                </div>
-                <h4 className="text-sm font-bold text-white group-hover:text-indigo-300 transition-colors">
-                  {course.title}
-                </h4>
-                <p className="text-xs text-slate-400 line-clamp-2">
-                  {course.description}
-                </p>
-              </div>
-
-              <div className="space-y-3 pt-3 border-t border-slate-800/80">
-                <div className="text-[11px] text-slate-400 flex items-center justify-between">
-                  <span>Instructor: {course.instructor}</span>
-                  <span className="text-indigo-400 font-semibold">{course.modules.length} Modules</span>
-                </div>
-
-                <button
-                  onClick={() => setActiveView('courses')}
-                  className="w-full py-1.5 px-3 rounded-xl bg-slate-800 group-hover:bg-indigo-600 text-slate-200 group-hover:text-white text-xs font-semibold transition flex items-center justify-center gap-1.5"
-                >
-                  <span>Open Syllabus & Readings</span>
-                  <ArrowRight className="h-3 w-3" />
-                </button>
-              </div>
-            </div>
-          ))}
         </div>
       </div>
     </div>

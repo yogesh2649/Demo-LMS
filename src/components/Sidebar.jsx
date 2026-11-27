@@ -2,7 +2,6 @@ import React from 'react';
 import { useLms } from '../context/LmsContext';
 import {
   LayoutDashboard,
-  GraduationCap,
   Library,
   BookOpenText,
 } from 'lucide-react';
@@ -15,12 +14,6 @@ export default function Sidebar() {
       id: 'dashboard',
       label: 'Dashboard',
       icon: LayoutDashboard,
-    },
-    {
-      id: 'courses',
-      label: 'Courses',
-      icon: GraduationCap,
-      badge: '4 Courses',
     },
     {
       id: 'library',
